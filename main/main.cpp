@@ -68,6 +68,9 @@ struct Circle {
     Vector2 spinDirection[4]; // Направление каждого типа кручения
     int controllingPlayer; // Какой игрок управляет мячом (1 или 2)
     bool canMoveFreely;    // Может ли мяч свободно перемещаться
+    Texture2D texture;     // Текстура мяча
+    bool textureLoaded;    // Флаг загрузки текстуры
+    bool wasBlockedByGoalkeeper; // Флаг, что мяч был заблокирован вратарем
 };
 
 // Структура для анимации
@@ -87,11 +90,49 @@ struct Animation {
 // Глобальные переменные
 GameMode currentGameMode = FREE_KICK;
 
+// Текстура для мяча
+Texture2D ballTexture = { 0 };
+bool ballTextureLoaded = false;
+
 // Анимации
 Animation goalAnimation = { false };
 
 // Объявления функций
 void DrawDirectionArrow(const Circle& circle, const Vector2& direction, float power, bool spinActive[4], const char* inputType);
+
+// Функция для загрузки текстуры мяча
+void LoadBallTexture() {
+    const char* ballTexturePaths[] = {
+        "ball.png",
+        "ball_texture.png",
+        "football.png",
+        "soccer_ball.png",
+        "ball.jpg",
+        "football.jpg",
+        "../ball.png",
+        "assets/ball.png",
+        "images/ball.png",
+        NULL
+    };
+
+    std::cout << "Loading ball texture..." << std::endl;
+    for (int i = 0; ballTexturePaths[i] != NULL; i++) {
+        if (FileExists(ballTexturePaths[i])) {
+            std::cout << "Found ball texture: " << ballTexturePaths[i] << std::endl;
+            ballTexture = LoadTexture(ballTexturePaths[i]);
+            if (ballTexture.id != 0) {
+                ballTextureLoaded = true;
+                std::cout << "Ball texture loaded successfully! Size: "
+                    << ballTexture.width << "x" << ballTexture.height << std::endl;
+                break;
+            }
+        }
+    }
+
+    if (!ballTextureLoaded) {
+        std::cout << "No ball texture found. Using default white circle." << std::endl;
+    }
+}
 
 // Функция для создания кнопки
 Button CreateButton(float x, float y, float width, float height, const char* text, Color color, Color textColor) {
@@ -187,6 +228,59 @@ Goalkeeper CreateGoalkeeper(float width, float height, Vector2 position, const c
     }
 
     return keeper;
+}
+
+// Функция для отрисовки мяча с текстурой
+void DrawBall(const Circle& circle) {
+    if (ballTextureLoaded && ballTexture.id != 0) {
+        // Рассчитываем размер для отрисовки текстуры (диаметр мяча)
+        float textureSize = circle.radius * 2;
+
+        // Рисуем текстуру мяча
+        Rectangle sourceRec = { 0, 0, (float)ballTexture.width, (float)ballTexture.height };
+        Rectangle destRec = { circle.position.x, circle.position.y, textureSize, textureSize };
+        Vector2 origin = { circle.radius, circle.radius };
+
+        // Добавляем вращение в зависимости от скорости мяча
+        float rotation = 0.0f;
+        if (Vector2Length(circle.velocity) > 10.0f) {
+            rotation = GetTime() * Vector2Length(circle.velocity) * 0.5f;
+        }
+
+        DrawTexturePro(ballTexture, sourceRec, destRec, origin, rotation, WHITE);
+    }
+    else {
+        // Резервный вариант - белый круг
+        DrawCircleV(circle.position, circle.radius, WHITE);
+    }
+
+    // Визуальный эффект кручения (рисуем поверх текстуры)
+    bool anySpinActive = false;
+    for (int i = 0; i < 4; i++) {
+        if (circle.hasSpin[i] && circle.spinForce[i] > 0) {
+            anySpinActive = true;
+            break;
+        }
+    }
+
+    if (anySpinActive) {
+        for (int i = 0; i < 6; i++) {
+            float angle = GetTime() * 15.0f + i * 60.0f * DEG2RAD;
+            Vector2 particlePos = {
+                circle.position.x + cosf(angle) * (circle.radius + 10),
+                circle.position.y + sinf(angle) * (circle.radius + 10)
+            };
+
+            // Цвет частицы в зависимости от активных типов кручения
+            Color particleColor = WHITE;
+            if (circle.hasSpin[0] && circle.spinForce[0] > 0) particleColor = BLUE; // Влево
+            if (circle.hasSpin[1] && circle.spinForce[1] > 0) particleColor = RED;  // Вправо
+            if (circle.hasSpin[2] && circle.spinForce[2] > 0) particleColor = GREEN; // Вверх
+            if (circle.hasSpin[3] && circle.spinForce[3] > 0) particleColor = YELLOW; // Вниз
+
+            DrawCircleV(particlePos, 3, particleColor);
+        }
+    }
 }
 
 // Функция для запуска анимации гола
@@ -306,7 +400,7 @@ bool CheckGoalkeeperCollision(const Circle& circle, const Goalkeeper& keeper) {
 }
 
 // Функция для обработки столкновения с вратарем
-void HandleGoalkeeperCollision(Circle& circle, Goalkeeper& keeper) {
+bool HandleGoalkeeperCollision(Circle& circle, Goalkeeper& keeper) {
     if (CheckGoalkeeperCollision(circle, keeper)) {
         // Вычисляем нормаль столкновения
         Vector2 normal = Vector2Normalize(Vector2Subtract(circle.position, keeper.position));
@@ -324,8 +418,13 @@ void HandleGoalkeeperCollision(Circle& circle, Goalkeeper& keeper) {
 
             // Немного отодвигаем мяч от вратаря
             circle.position = Vector2Add(circle.position, Vector2Scale(normal, 5.0f));
+
+            // Устанавливаем флаг, что мяч был заблокирован вратарем
+            circle.wasBlockedByGoalkeeper = true;
+            return true; // Возвращаем true, если было столкновение
         }
     }
+    return false; // Не было столкновения
 }
 
 // Функция для обработки столкновения с воротами
@@ -452,7 +551,7 @@ void MakeGoalkeeperJump(Goalkeeper& keeper) {
         }
 
         // Начальная скорость прыжка
-        keeper.velocity = Vector2Scale(keeper.jumpDirection, 200.0f); // Уменьшил скорость прыжка
+        keeper.velocity = Vector2Scale(keeper.jumpDirection, 200.0f); // Уменьшил скорость прычка
     }
 }
 
@@ -665,34 +764,6 @@ void UpdateSpin(Circle& circle, float deltaTime) {
             }
         }
     }
-
-    // Визуальный эффект - рисуем маленькие частицы вокруг мяча для показа кручения
-    bool anySpinActive = false;
-    for (int i = 0; i < 4; i++) {
-        if (circle.hasSpin[i] && circle.spinForce[i] > 0) {
-            anySpinActive = true;
-            break;
-        }
-    }
-
-    if (anySpinActive) {
-        for (int i = 0; i < 6; i++) {
-            float angle = GetTime() * 15.0f + i * 60.0f * DEG2RAD;
-            Vector2 particlePos = {
-                circle.position.x + cosf(angle) * (circle.radius + 10),
-                circle.position.y + sinf(angle) * (circle.radius + 10)
-            };
-
-            // Цвет частицы в зависимости от активных типов кручения
-            Color particleColor = WHITE;
-            if (circle.hasSpin[0] && circle.spinForce[0] > 0) particleColor = BLUE; // Влево
-            if (circle.hasSpin[1] && circle.spinForce[1] > 0) particleColor = RED;  // Вправо
-            if (circle.hasSpin[2] && circle.spinForce[2] > 0) particleColor = GREEN; // Вверх
-            if (circle.hasSpin[3] && circle.spinForce[3] > 0) particleColor = YELLOW; // Вниз
-
-            DrawCircleV(particlePos, 3, particleColor);
-        }
-    }
 }
 
 int GenerateCircles(std::vector<Circle>& circles, int count = 1, float radius = 15.0f,
@@ -731,6 +802,9 @@ int GenerateCircles(std::vector<Circle>& circles, int count = 1, float radius = 
         }
         newCircle.controllingPlayer = 1; // По умолчанию управляет игрок 1
         newCircle.canMoveFreely = (mode == FREE_KICK); // В свободном ударе можно перемещать мяч
+        newCircle.texture = { 0 };
+        newCircle.textureLoaded = false;
+        newCircle.wasBlockedByGoalkeeper = false; // Инициализируем новый флаг
         circles.push_back(newCircle);
     }
     return count;
@@ -742,7 +816,7 @@ void StaticCollisionResolution(Circle& a, Circle& b) {
         b.position.y - a.position.y
     };
     float distance = Vector2Length(delta);
-    float overlap = distance - a.radius - b.radius;
+    float overlap = distance - a.radius + b.radius;
     Vector2 direction = Vector2Scale(Vector2Normalize(delta), overlap / 2.0);
     a.position = Vector2Add(a.position, direction);
     b.position = Vector2Add(b.position, Vector2Negate(direction));
@@ -807,6 +881,7 @@ void ResetCircle(Circle& circle, GameMode mode) {
         circle.spinDirection[i] = { 0, 0 };
     }
     circle.canMoveFreely = true;
+    circle.wasBlockedByGoalkeeper = false; // Сбрасываем флаг при сбросе мяча
 }
 
 // Функция для возврата круга в точку удара
@@ -828,6 +903,7 @@ void ResetToHitPosition(Circle& circle, GameMode mode) {
         circle.spinDirection[i] = { 0, 0 };
     }
     circle.canMoveFreely = true;
+    circle.wasBlockedByGoalkeeper = false; // Сбрасываем флаг при сбросе мяча
 }
 
 // Функция для обработки столкновений со стенами экрана
@@ -1042,7 +1118,7 @@ void CheckShooterGamepadInput(bool spinActive[4], int gamepadNumber) {
     }
 }
 
-// Функция для обработки удара на R2 джойстика
+// Функция для обработки удара на R2 джойстика (ОПТИМИЗИРОВАННАЯ сила)
 void HandleGamepadShoot(Circle& circle, bool spinActive[4], int gamepadNumber) {
     if (IsGamepadAvailable(gamepadNumber)) {
         // Проверяем нажатие R2 (правый триггер)
@@ -1065,9 +1141,22 @@ void HandleGamepadShoot(Circle& circle, bool spinActive[4], int gamepadNumber) {
                 direction = Vector2Normalize(direction);
             }
 
-            // УМЕНЬШЕННАЯ сила удара зависит от силы нажатия R2
-            float powerMultiplier = 0.15f + (r2Value * 0.1f); // УМЕНЬШЕНО: было 0.25-0.4, стало 0.15-0.25
-            Vector2 acceleration = Vector2Scale(direction, 120.0f * powerMultiplier); // УМЕНЬШЕНО: было 150.0f
+            // ОПТИМИЗИРОВАННАЯ сила удара - сильнее, но не слишком быстро
+            float powerMultiplier;
+            float basePower;
+
+            if (currentGameMode == PENALTY) {
+                // Для пенальти - усиленный удар
+                powerMultiplier = 0.35f + (r2Value * 0.15f); // 0.35-0.5
+                basePower = 180.0f;
+            }
+            else {
+                // Для свободного удара - обычный удар
+                powerMultiplier = 0.25f + (r2Value * 0.1f); // 0.25-0.35
+                basePower = 150.0f;
+            }
+
+            Vector2 acceleration = Vector2Scale(direction, basePower * powerMultiplier);
 
             circle.velocity = acceleration;
 
@@ -1096,6 +1185,9 @@ int main()
 {
     InitWindow(MAX_WIDTH, MAX_HEIGHT, "2 Players Football Game");
     SetTargetFPS(60);
+
+    // Загружаем текстуру мяча
+    LoadBallTexture();
 
     // Состояние игры
     GameState gameState = GAME_MODE_SELECTION;
@@ -1202,17 +1294,30 @@ int main()
             }
             r2Pressed = currentR2Pressed;
 
-            // Старое управление кнопкой B (для обратной совместимости)
+            // Старое управление кнопкой B (для обратной совместимости) - ОПТИМИЗИРОВАННАЯ сила
             if (IsGamepadAvailable(1) && IsGamepadButtonPressed(1, GAMEPAD_BUTTON_RIGHT_FACE_RIGHT) && selectedCircle == nullptr && !r2Pressed) {
                 for (auto& circle : circles) {
                     if (currentGameMode == PENALTY && !circle.canMoveFreely) {
                         continue;
                     }
                     if (circle.controllingPlayer == 1) {
-                        // Автоматический удар с УМЕНЬШЕННОЙ силой при нажатии кнопки джойстика
+                        // Автоматический удар с ОПТИМИЗИРОВАННОЙ силой при нажатии кнопки джойстика
                         Vector2 direction = { 0, -1 }; // Удар прямо вверх
-                        float powerMultiplier = 0.12f; // УМЕНЬШЕНО: было 0.2f
-                        Vector2 acceleration = Vector2Scale(direction, 120.0f * powerMultiplier); // УМЕНЬШЕНО: было 150.0f
+                        float powerMultiplier;
+                        float basePower;
+
+                        if (currentGameMode == PENALTY) {
+                            // Для пенальти - усиленный удар
+                            powerMultiplier = 0.3f;
+                            basePower = 180.0f;
+                        }
+                        else {
+                            // Для свободного удара - обычный удар
+                            powerMultiplier = 0.2f;
+                            basePower = 150.0f;
+                        }
+
+                        Vector2 acceleration = Vector2Scale(direction, basePower * powerMultiplier);
                         circle.velocity = acceleration;
 
                         // Применяем крученый удар если выбран тип
@@ -1256,7 +1361,21 @@ int main()
                         direction = Vector2Scale(Vector2Normalize(direction), maxDistance);
                     }
 
-                    float powerMultiplier = 0.15f; // УМЕНЬШЕНО: было 0.25f
+                    // ОПТИМИЗИРОВАННАЯ сила удара - сильнее, но не слишком быстро
+                    float powerMultiplier;
+                    float basePower;
+
+                    if (currentGameMode == PENALTY) {
+                        // Для пенальти - усиленный удар
+                        powerMultiplier = 0.3f;
+                        basePower = 180.0f;
+                    }
+                    else {
+                        // Для свободного удара - обычный удар
+                        powerMultiplier = 0.2f;
+                        basePower = 150.0f;
+                    }
+
                     Vector2 acceleration = Vector2Scale(Vector2Normalize(direction), distance * powerMultiplier);
 
                     selectedCircle->velocity = acceleration;
@@ -1294,8 +1413,15 @@ int main()
                 circle.velocity = Vector2Add(circle.velocity, circle.accelerate);
                 circle.position = Vector2Add(circle.position, circle.velocity);
 
-                // Проверяем столкновение с вратарем
-                HandleGoalkeeperCollision(circle, goalkeeper);
+                // Проверяем столкновение с вратарем и получаем результат
+                bool wasBlocked = HandleGoalkeeperCollision(circle, goalkeeper);
+
+                // Если вратарь отбил мяч, засчитываем очко первому игроку
+                if (wasBlocked && !circle.wasBlockedByGoalkeeper) {
+                    // Это первое столкновение после удара - засчитываем очко
+                    player1Score++;
+                    circle.wasBlockedByGoalkeeper = true; // Устанавливаем флаг
+                }
 
                 // Проверяем вылет за границы
                 if (IsCircleOutOfBounds(circle)) {
@@ -1391,9 +1517,9 @@ int main()
             // Рисуем вратаря (PNG текстура)
             DrawGoalkeeper(goalkeeper);
 
-            // Рисуем круги
+            // Рисуем мячи с текстурами
             for (const auto& circle : circles) {
-                DrawCircleV(circle.position, circle.radius, WHITE);
+                DrawBall(circle);
             }
 
             // Рисуем стрелку направления для джойстика (если подключен и мячом управляет игрок 2)
@@ -1450,6 +1576,9 @@ int main()
     // Освобождаем ресурсы
     if (goalkeeper.texture.id != 0) {
         UnloadTexture(goalkeeper.texture);
+    }
+    if (ballTexture.id != 0) {
+        UnloadTexture(ballTexture);
     }
 
     CloseWindow();
