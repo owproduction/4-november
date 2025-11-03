@@ -71,6 +71,7 @@ struct Circle {
     Texture2D texture;     // Текстура мяча
     bool textureLoaded;    // Флаг загрузки текстуры
     bool wasBlockedByGoalkeeper; // Флаг, что мяч был заблокирован вратарем
+    bool wasShot;          // Флаг, что по мячу был произведен удар
 };
 
 // Структура для анимации
@@ -805,6 +806,7 @@ int GenerateCircles(std::vector<Circle>& circles, int count = 1, float radius = 
         newCircle.texture = { 0 };
         newCircle.textureLoaded = false;
         newCircle.wasBlockedByGoalkeeper = false; // Инициализируем новый флаг
+        newCircle.wasShot = false; // Инициализируем флаг удара
         circles.push_back(newCircle);
     }
     return count;
@@ -882,6 +884,7 @@ void ResetCircle(Circle& circle, GameMode mode) {
     }
     circle.canMoveFreely = true;
     circle.wasBlockedByGoalkeeper = false; // Сбрасываем флаг при сбросе мяча
+    circle.wasShot = false; // Сбрасываем флаг удара
 }
 
 // Функция для возврата круга в точку удара
@@ -904,6 +907,7 @@ void ResetToHitPosition(Circle& circle, GameMode mode) {
     }
     circle.canMoveFreely = true;
     circle.wasBlockedByGoalkeeper = false; // Сбрасываем флаг при сбросе мяча
+    circle.wasShot = false; // Сбрасываем флаг удара
 }
 
 // Функция для обработки столкновений со стенами экрана
@@ -1118,7 +1122,7 @@ void CheckShooterGamepadInput(bool spinActive[4], int gamepadNumber) {
     }
 }
 
-// Функция для обработки удара на R2 джойстика (ОПТИМИЗИРОВАННАЯ сила)
+// Функция для обработки удара на R2 джойстика (УМЕНЬШЕННАЯ сила)
 void HandleGamepadShoot(Circle& circle, bool spinActive[4], int gamepadNumber) {
     if (IsGamepadAvailable(gamepadNumber)) {
         // Проверяем нажатие R2 (правый триггер)
@@ -1141,24 +1145,25 @@ void HandleGamepadShoot(Circle& circle, bool spinActive[4], int gamepadNumber) {
                 direction = Vector2Normalize(direction);
             }
 
-            // ОПТИМИЗИРОВАННАЯ сила удара - сильнее, но не слишком быстро
+            // УМЕНЬШЕННАЯ сила удара для джойстика
             float powerMultiplier;
             float basePower;
 
             if (currentGameMode == PENALTY) {
-                // Для пенальти - усиленный удар
-                powerMultiplier = 0.35f + (r2Value * 0.15f); // 0.35-0.5
-                basePower = 180.0f;
+                // Для пенальти - уменьшенный удар
+                powerMultiplier = 0.25f + (r2Value * 0.1f); // 0.25-0.35 (было 0.35-0.5)
+                basePower = 150.0f; // Уменьшено с 180.0f
             }
             else {
-                // Для свободного удара - обычный удар
-                powerMultiplier = 0.25f + (r2Value * 0.1f); // 0.25-0.35
-                basePower = 150.0f;
+                // Для свободного удара - слабый удар
+                powerMultiplier = 0.15f + (r2Value * 0.08f); // 0.15-0.23 (было 0.25-0.35)
+                basePower = 120.0f; // Уменьшено с 150.0f
             }
 
             Vector2 acceleration = Vector2Scale(direction, basePower * powerMultiplier);
 
             circle.velocity = acceleration;
+            circle.wasShot = true; // Устанавливаем флаг, что был произведен удар
 
             // Применяем крученый удар если выбран тип
             bool anySpinActive = false;
@@ -1294,31 +1299,32 @@ int main()
             }
             r2Pressed = currentR2Pressed;
 
-            // Старое управление кнопкой B (для обратной совместимости) - ОПТИМИЗИРОВАННАЯ сила
+            // Старое управление кнопкой B (для обратной совместимости) - УМЕНЬШЕННАЯ сила
             if (IsGamepadAvailable(1) && IsGamepadButtonPressed(1, GAMEPAD_BUTTON_RIGHT_FACE_RIGHT) && selectedCircle == nullptr && !r2Pressed) {
                 for (auto& circle : circles) {
                     if (currentGameMode == PENALTY && !circle.canMoveFreely) {
                         continue;
                     }
                     if (circle.controllingPlayer == 1) {
-                        // Автоматический удар с ОПТИМИЗИРОВАННОЙ силой при нажатии кнопки джойстика
+                        // Автоматический удар с УМЕНЬШЕННОЙ силой при нажатии кнопки джойстика
                         Vector2 direction = { 0, -1 }; // Удар прямо вверх
                         float powerMultiplier;
                         float basePower;
 
                         if (currentGameMode == PENALTY) {
-                            // Для пенальти - усиленный удар
-                            powerMultiplier = 0.3f;
-                            basePower = 180.0f;
+                            // Для пенальти - уменьшенный удар
+                            powerMultiplier = 0.22f; // Уменьшено с 0.3f
+                            basePower = 150.0f; // Уменьшено с 180.0f
                         }
                         else {
-                            // Для свободного удара - обычный удар
-                            powerMultiplier = 0.2f;
-                            basePower = 150.0f;
+                            // Для свободного удара - слабый удар
+                            powerMultiplier = 0.15f; // Уменьшено с 0.2f
+                            basePower = 120.0f; // Уменьшено с 150.0f
                         }
 
                         Vector2 acceleration = Vector2Scale(direction, basePower * powerMultiplier);
                         circle.velocity = acceleration;
+                        circle.wasShot = true; // Устанавливаем флаг, что был произведен удар
 
                         // Применяем крученый удар если выбран тип
                         bool anySpinActive = false;
@@ -1361,24 +1367,25 @@ int main()
                         direction = Vector2Scale(Vector2Normalize(direction), maxDistance);
                     }
 
-                    // ОПТИМИЗИРОВАННАЯ сила удара - сильнее, но не слишком быстро
+                    // УМЕНЬШЕННАЯ сила удара для джойстика
                     float powerMultiplier;
                     float basePower;
 
                     if (currentGameMode == PENALTY) {
-                        // Для пенальти - усиленный удар
-                        powerMultiplier = 0.3f;
-                        basePower = 180.0f;
+                        // Для пенальти - уменьшенный удар
+                        powerMultiplier = 0.22f; // Уменьшено с 0.3f
+                        basePower = 150.0f; // Уменьшено с 180.0f
                     }
                     else {
-                        // Для свободного удара - обычный удар
-                        powerMultiplier = 0.2f;
-                        basePower = 150.0f;
+                        // Для свободного удара - слабый удар
+                        powerMultiplier = 0.15f; // Уменьшено с 0.2f
+                        basePower = 120.0f; // Уменьшено с 150.0f
                     }
 
                     Vector2 acceleration = Vector2Scale(Vector2Normalize(direction), distance * powerMultiplier);
 
                     selectedCircle->velocity = acceleration;
+                    selectedCircle->wasShot = true; // Устанавливаем флаг, что был произведен удар
 
                     // Применяем крученый удар если выбран тип
                     bool anySpinActive = false;
@@ -1416,35 +1423,28 @@ int main()
                 // Проверяем столкновение с вратарем и получаем результат
                 bool wasBlocked = HandleGoalkeeperCollision(circle, goalkeeper);
 
-                // Если вратарь отбил мяч, засчитываем очко первому игроку
-                if (wasBlocked && !circle.wasBlockedByGoalkeeper) {
-                    // Это первое столкновение после удара - засчитываем очко
+                // Если вратарь отбил мяч И мяч был ранее брошен (удар произведен), засчитываем очко первому игроку
+                if (wasBlocked && circle.wasShot && !circle.wasBlockedByGoalkeeper) {
+                    // Это первое столкновение после удара - засчитываем очко игроку 1 (вратарю)
                     player1Score++;
                     circle.wasBlockedByGoalkeeper = true; // Устанавливаем флаг
+                    std::cout << "Goalkeeper blocked the shot! Player 1 scores! Score: " << player1Score << " - " << player2Score << std::endl;
                 }
 
                 // Проверяем вылет за границы
                 if (IsCircleOutOfBounds(circle)) {
                     ResetCircle(circle, currentGameMode);
-                    // При вылете мяча за границы очко получает вратарь
-                    if (goalkeeperController == 1) {
-                        player1Score++;
-                    }
-                    else {
-                        player2Score++;
-                    }
+                    // При вылете мяча за границы очко получает вратарь (игрок 1)
+                    player1Score++;
+                    std::cout << "Ball out of bounds! Player 1 scores! Score: " << player1Score << " - " << player2Score << std::endl;
                 }
 
                 // Проверяем пересечение линии ворот (мимо ворот)
                 if (CheckGoalLineCrossing(circle, goal)) {
                     ResetCircle(circle, currentGameMode);
-                    // При промахе очко получает вратарь
-                    if (goalkeeperController == 1) {
-                        player1Score++;
-                    }
-                    else {
-                        player2Score++;
-                    }
+                    // При промахе очко получает вратарь (игрок 1)
+                    player1Score++;
+                    std::cout << "Missed goal! Player 1 scores! Score: " << player1Score << " - " << player2Score << std::endl;
                 }
 
                 // Проверяем касание зеленой линии (гол)
@@ -1453,18 +1453,15 @@ int main()
                     player2Score++;
                     StartGoalAnimation(); // Запускаем анимацию гола
                     ResetCircle(circle, currentGameMode);
+                    std::cout << "GOAL! Player 2 scores! Score: " << player1Score << " - " << player2Score << std::endl;
                 }
 
                 // Проверяем касание ГОРИЗОНТАЛЬНЫХ белых линий СБОКУ ОТ ШТАНГ
                 if (CheckSideLinesCollision(circle, goal)) {
                     ResetToHitPosition(circle, currentGameMode);
-                    // При касании боковых линий очко получает вратарь
-                    if (goalkeeperController == 1) {
-                        player1Score++;
-                    }
-                    else {
-                        player2Score++;
-                    }
+                    // При касании боковых линий очко получает вратарь (игрок 1)
+                    player1Score++;
+                    std::cout << "Side lines touched! Player 1 scores! Score: " << player1Score << " - " << player2Score << std::endl;
                 }
 
                 // Обработка столкновений со стенами
@@ -1505,7 +1502,7 @@ int main()
             DrawLine(leftPostX, postBottomY, rightPostX, postBottomY, WHITE);
 
             // Рисуем ГОРИЗОНТАЛЬНЫЕ белые линии СБОКУ ОТ ШТАНГ (теперь прилегают к воротам)
-            // Левая ГОРИЗОНТАЛЬНАЯ белая линия СЛЕВА от левой штанги
+            // Левая ГОРИЗОНТАЛЬНАя белая линия СЛЕВА от левой штанги
             DrawLine(0, postBottomY, leftPostX, postBottomY, WHITE);
 
             // Правая ГОРИЗОНТАЛЬНАЯ белая линия СПРАВА от правой штанги
